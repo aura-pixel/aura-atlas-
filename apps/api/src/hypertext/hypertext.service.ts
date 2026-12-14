@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { academicSlug, slugify } from './slug.util';
 import type { Subject } from '@prisma/client';
+import { topicHasContent } from './topic-learning-content';
 import {
   applySubjectProfile,
   subjectProfileFields,
@@ -79,6 +80,7 @@ export class HypertextService {
                 },
 
                 materials: true,
+                learningContent: { select: { topicId: true } },
               },
             },
           },
@@ -151,13 +153,7 @@ export class HypertextService {
 
         units: {
           where: {
-            topics: {
-              some: {
-                materials: {
-                  some: {},
-                },
-              },
-            },
+            topics: { some: topicHasContent },
           },
 
           orderBy: {
@@ -166,11 +162,7 @@ export class HypertextService {
 
           include: {
             topics: {
-              where: {
-                materials: {
-                  some: {},
-                },
-              },
+              where: topicHasContent,
 
               orderBy: {
                 number: 'asc',
@@ -178,6 +170,7 @@ export class HypertextService {
 
               include: {
                 materials: true,
+                learningContent: { select: { topicId: true } },
                 subtopics: { orderBy: { number: 'asc' } },
               },
             },
@@ -321,7 +314,16 @@ export class HypertextService {
       },
 
       include: {
-        units: { include: { topics: { include: { materials: true } } } },
+        units: {
+          include: {
+            topics: {
+              include: {
+                materials: { select: { id: true } },
+                learningContent: { select: { topicId: true } },
+              },
+            },
+          },
+        },
         subject: {
           include: {
             career: {
@@ -346,8 +348,9 @@ export class HypertextService {
     if (
       !hypertext.academicStructureConfirmed ||
       topics.length === 0 ||
-      topics.filter((topic) => topic.materials.length > 0).length <
-        Math.ceil(topics.length * 0.3)
+      topics.filter(
+        (topic) => topic.materials.length > 0 || topic.learningContent,
+      ).length < Math.ceil(topics.length * 0.3)
     ) {
       throw new BadRequestException(
         'Confirma la estructura y agrega contenido a por lo menos el 30% de los temas.',

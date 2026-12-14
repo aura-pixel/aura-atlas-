@@ -74,7 +74,7 @@ export function SubjectHypertext({
     (total, topic) => total + topic.materials.length,
     0,
   );
-  const covered = topics.filter((topic) => topic.materials.length > 0).length;
+  const covered = topics.filter((topic) => topic.materials.length > 0 || topic.learningContent).length;
   const published = hypertext.isPublished;
   return (
     <section

@@ -17,6 +17,6 @@ import { StorageModule } from '../storage/storage.module';
 
   providers: [MaterialService, PdfHypertextExtractor],
 
-  exports: [MaterialService, StorageModule],
+  exports: [MaterialService, PdfHypertextExtractor, StorageModule],
 })
 export class MaterialModule {}

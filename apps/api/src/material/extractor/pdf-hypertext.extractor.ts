@@ -1,9 +1,19 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { fork } from 'child_process';
 import { join } from 'path';
+
+type ExtractedPdfText = {
+  text: string;
+  totalPages: number;
+  pages?: { num: number; text: string }[];
+};
+
 @Injectable()
 export class PdfHypertextExtractor {
-  async extract(buffer: Buffer): Promise<{ text: string; totalPages: number }> {
+  async extract(
+    buffer: Buffer,
+    includePages = false,
+  ): Promise<ExtractedPdfText> {
     if (
       buffer.subarray(0, 5).toString() !== '%PDF-' ||
       buffer.length > 20 * 1024 * 1024
@@ -18,10 +28,7 @@ export class PdfHypertextExtractor {
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       });
       let settled = false;
-      const finish = (
-        error?: string,
-        result?: { text: string; totalPages: number },
-      ) => {
+      const finish = (error?: string, result?: ExtractedPdfText) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -32,20 +39,17 @@ export class PdfHypertextExtractor {
       const timer = setTimeout(() => {
         finish('El PDF excedió el tiempo permitido.');
       }, 15000);
-      worker.once(
-        'message',
-        (result: { error?: string; text: string; totalPages: number }) => {
-          if (result.error) finish(result.error);
-          else finish(undefined, result);
-        },
-      );
+      worker.once('message', (result: ExtractedPdfText | { error: string }) => {
+        if ('error' in result) finish(result.error);
+        else finish(undefined, result);
+      });
       worker.once('error', () => {
         finish('No se pudo procesar el PDF.');
       });
       worker.once('exit', () => {
         finish('Se interrumpió el procesamiento del PDF.');
       });
-      worker.send(buffer, (error) => {
+      worker.send({ buffer, includePages }, (error) => {
         if (error) finish('No se pudo procesar el PDF.');
       });
     });

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { BookOpen } from "lucide-react";
 import { get } from "@/lib/api";
@@ -11,6 +11,7 @@ import {
 export default function HypertextEditorPage() {
   const params = useParams();
   const id = Array.isArray(params?.id) ? params.id[0] : params?.id;
+  const documentId = useSearchParams().get("documento") ?? undefined;
   const [hypertext, setHypertext] = useState<EditorHypertext | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -73,5 +74,5 @@ export default function HypertextEditorPage() {
         )}
       </main>
     );
-  return <HypertextEditor key={hypertext.id} hypertext={hypertext} />;
+  return <HypertextEditor key={`${hypertext.id}:${documentId ?? ""}`} hypertext={hypertext} initialMaterialId={documentId} />;
 }

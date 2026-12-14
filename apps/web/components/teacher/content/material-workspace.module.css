@@ -329,7 +329,7 @@
   align-items: center;
   padding-top: 5px;
 }
-.rowActions button {
+.rowActions :is(button, a) {
   font-size: 9px;
   color: #9a7184;
 }

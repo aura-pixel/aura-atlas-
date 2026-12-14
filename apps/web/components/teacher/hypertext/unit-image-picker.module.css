@@ -33,6 +33,7 @@
 }
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 18px 0;
 }
@@ -111,21 +112,80 @@
   font-size: 9px;
   max-width: 100%;
 }
-.pending {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 13px;
-  margin: 20px 0;
-  background: #f1ece7;
-  color: #aa929b;
-  border-radius: 9px;
-  font-size: 10px;
+.online {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 14px;
 }
-.pending small {
+.online p {
+  font-size: 11px;
+}
+.search,
+.alt {
+  display: grid;
+  gap: 6px;
+  font-size: 11px;
+}
+.search > div {
+  display: flex;
+  gap: 7px;
+}
+.search input,
+.alt input {
+  min-width: 0;
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #4a111534;
+  border-radius: 8px;
+  background: #fffdf8;
+  color: inherit;
+}
+.search button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #eee1e7;
+}
+.search button:disabled {
+  opacity: 0.55;
+}
+.grid .thumbnail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.5;
+  padding: 0;
+  background: #faf6ef;
+}
+.thumbnail img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+.thumbnail img[hidden] {
+  display: none;
+}
+.online .grid button {
+  display: grid;
+  align-content: start;
+}
+.online .grid button > small {
   display: block;
-  font-size: 8px;
-  margin-top: 4px;
+  padding: 0 20px 7px 8px;
+  font-size: 9px;
+  overflow-wrap: anywhere;
+  color: #78515f;
+}
+.credit {
+  margin: 8px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.credit a {
+  text-decoration: underline;
 }
 .actions {
   display: flex;

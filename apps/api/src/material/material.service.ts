@@ -14,6 +14,7 @@ import { ContentMatcher } from '../academic-structure/classifiers/content-matche
 import { PdfHypertextExtractor } from './extractor/pdf-hypertext.extractor';
 import { inspectMaterial } from '../security/uploads';
 import { SaveMaterialDto } from '../security/dto';
+import { moveMaterialReadings } from '../hypertext/topic-learning-content';
 @Injectable()
 export class MaterialService implements OnModuleInit, OnModuleDestroy {
   constructor(
@@ -193,11 +194,22 @@ export class MaterialService implements OnModuleInit, OnModuleDestroy {
     const hyper = await this.prisma.hypertext.findFirst({
       where: { subjectId, userId },
       include: {
-        units: { include: { topics: { include: { materials: true } } } },
+        units: {
+          include: {
+            topics: {
+              include: {
+                materials: { select: { id: true } },
+                learningContent: { select: { topicId: true } },
+              },
+            },
+          },
+        },
       },
     });
     const topics = hyper?.units.flatMap((u) => u.topics) || [];
-    const covered = topics.filter((t) => t.materials.length).length;
+    const covered = topics.filter(
+      (t) => t.materials.length || t.learningContent,
+    ).length;
     return {
       hypertextId: hyper?.id || null,
       totalTopics: topics.length,
@@ -427,22 +439,24 @@ export class MaterialService implements OnModuleInit, OnModuleDestroy {
   }
 
   async assignTopic(id: string, userId: string, topicNumber: string) {
-    const material = await this.prisma.material.findFirst({
-      where: { id, topic: { unit: { hypertext: { userId } } } },
-      include: { topic: { include: { unit: true } } },
-    });
-    if (!material) throw new NotFoundException('Material no encontrado.');
-    const topic = await this.prisma.topic.findFirst({
-      where: {
-        number: topicNumber,
-        unit: { hypertextId: material.topic.unit.hypertextId },
-      },
-    });
-    if (!topic)
-      throw new BadRequestException('El tema debe pertenecer a esta materia.');
-    if (material.url?.startsWith('users/')) {
-      return this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      const material = await tx.material.findFirst({
+        where: { id, topic: { unit: { hypertext: { userId } } } },
+        include: { topic: { include: { unit: true } } },
+      });
+      if (!material) throw new NotFoundException('Material no encontrado.');
+      const topic = await tx.topic.findFirst({
+        where: {
+          number: topicNumber,
+          unit: { hypertextId: material.topic.unit.hypertextId },
+        },
+      });
+      if (!topic)
+        throw new BadRequestException(
+          'El tema debe pertenecer a esta materia.',
+        );
+      if (material.url?.startsWith('users/')) {
         const occupied = await tx.material.count({
           where: {
             id: { not: id },
@@ -454,15 +468,13 @@ export class MaterialService implements OnModuleInit, OnModuleDestroy {
           throw new BadRequestException(
             'Este tema ya tiene un archivo. Elige otro tema.',
           );
-        return tx.material.update({
-          where: { id },
-          data: { topicId: topic.id },
-        });
-      });
-    }
-    return this.prisma.material.update({
-      where: { id },
-      data: { topicId: topic.id },
+      }
+      if (
+        material.topicId !== topic.id &&
+        (material.type === 'PDF' || material.mimeType === 'application/pdf')
+      )
+        await moveMaterialReadings(tx, id, material.topicId, topic.id);
+      return tx.material.update({ where: { id }, data: { topicId: topic.id } });
     });
   }
 

@@ -47,13 +47,14 @@ export class R2Service {
     return key;
   }
 
-  async getFile(key: string, range?: string) {
+  async getFile(key: string, range?: string, abortSignal?: AbortSignal) {
     return this.client.send(
       new GetObjectCommand({
         Bucket: this.bucketName,
         Key: key,
         Range: range,
       }),
+      { abortSignal },
     );
   }
 

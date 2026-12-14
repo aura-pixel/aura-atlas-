@@ -74,14 +74,17 @@ const Renderer = dynamic(
 );
 const Preview = memo(function Preview({
   hypertext,
+  initialMaterialId,
 }: {
   hypertext: EditorHypertext;
+  initialMaterialId?: string;
 }) {
   return (
     <Renderer
       hypertext={hypertext}
       mode="editor"
       scrollContainerId="hypertext-preview-scroll"
+      initialMaterialId={initialMaterialId}
     />
   );
 });
@@ -108,7 +111,10 @@ const sections = [
   },
 ] as const;
 type Section = (typeof sections)[number]["id"] | "unit-image";
-export function HypertextEditor({ hypertext }: { hypertext: EditorHypertext }) {
+export function HypertextEditor({ hypertext, initialMaterialId }: {
+  hypertext: EditorHypertext;
+  initialMaterialId?: string;
+}) {
   const router = useRouter();
   const [settings, setSettings] = useState<Settings>({
     primaryColor: hypertext.primaryColor || "#7D5DFF",
@@ -701,7 +707,7 @@ export function HypertextEditor({ hypertext }: { hypertext: EditorHypertext }) {
               </small>
             </div>
             <div id="hypertext-preview-scroll" className={styles.canvas}>
-              <Preview hypertext={deferredPreview} />
+              <Preview hypertext={deferredPreview} initialMaterialId={initialMaterialId} />
             </div>
           </main>
         </div>

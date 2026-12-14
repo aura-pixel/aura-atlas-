@@ -66,6 +66,15 @@
   border-radius: 50%;
   border: 1px solid var(--line);
 }
+.imageCredit {
+  margin-block: 8px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.imageCredit a {
+  text-decoration: underline;
+}
 .objective {
   margin: 20px 0 28px;
   font-size: 12px;
@@ -190,6 +199,37 @@
 .resourceList > :is(button, a):hover {
   border-color: var(--trail);
 }
+.readerNavigation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+.readerNavigation button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.readerNavigation button:disabled {
+  opacity: 0.55;
+}
+.editTopic {
+  display: inline-block;
+  min-height: 44px;
+  margin-block: 0 0.75rem;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--page);
+}
+.viewerBody .editTopic {
+  margin-block: 1rem 0;
+}
 .viewer {
   position: relative;
   margin: 0;
@@ -202,6 +242,9 @@
   background: var(--surface);
   border-radius: 18px;
   overflow: hidden;
+}
+.viewer[data-reading="true"]:not(:modal):not(:fullscreen) {
+  overflow: visible;
 }
 .viewerHeader {
   display: flex;

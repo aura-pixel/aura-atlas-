@@ -177,6 +177,7 @@ export default function PublicHypertextPage() {
       <HypertextRenderer
         hypertext={hypertext}
         mode="public"
+        publicSlug={typeof subject === "string" ? subject : undefined}
       />
     </main>
   );

@@ -1,0 +1,56 @@
+# Revisión de seguridad y estabilidad de Aura Atlas
+
+13 de diciembre de 2026 · revisión local previa al despliegue
+
+## Correcciones
+
+| Gravedad | Hallazgo y corrección |
+| --- | --- |
+| Media | El guardado de lecturas leía hasta 10 MiB antes de comprobar la sesión. Ahora valida el token y la sesión antes de leer el cuerpo JSON, rechaza la compresión y aplica límites de tiempo, concurrencia y frecuencia. Normaliza los errores de lectura del JSON para evitar detalles internos en las respuestas y contenido de docentes en el registro de errores. La ruta sigue verificando la propiedad del tema. |
+| Media | Una descarga detenida en el almacenamiento podía ocupar plazas de conversión. La descarga del PDF tiene un plazo de 15 segundos, conserva el tope de 20 MiB y devuelve un error recuperable cuando falla el almacenamiento. El original sigue asociado al material. |
+| Media | Un término repetido podía generar miles de controles y tarjetas en el lector. Ahora se resaltan hasta cinco apariciones por término y bloque. Cada tarjeta se monta al abrirse y el texto completo se conserva. |
+| Baja | Al mover una lectura de PDF, el bloque podía heredar un identificador ya usado por una actividad anidada en un caso del tema de destino. La reasignación comprueba también esos identificadores. |
+| Baja | La búsqueda de Openverse había perdido la prioridad de presentación de CC0 y dominio público. Los resultados vuelven a mostrarlas antes de CC BY, conservando el orden del proveedor dentro de cada grupo. |
+| Alta según el proveedor | El visor web incluía una versión afectada por CVE-2026-16633. Actualicé PDF.js a `6.2.108`. Aura Atlas usa la API de renderizado y dibuja las páginas en Canvas. El escenario del aviso requiere activar el motor de scripts de PDF.js. [Aviso de Mozilla](https://github.com/mozilla/pdf.js/security/advisories/GHSA-hq66-cqwq-w95j) |
+
+La revisión cubrió la autenticación, propiedad de materiales y unidades, acceso público condicionado a la publicación y a la aprobación institucional, revisión concurrente de lecturas, límites de los bloques, texto mostrado por React, protocolos de enlaces y acceso a archivos. Para Openverse comprobé la selección firmada vinculada a cuenta y unidad, la verificación de destinos públicos en cada redirección, la conexión a la IP validada, los límites de descarga y decodificación y el almacenamiento de la atribución. [Guía de SSRF de OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) · [Guía de carga de archivos de OWASP](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+
+## Riesgos pendientes
+
+| Gravedad | Riesgo pendiente |
+| --- | --- |
+| Alta en la dependencia, vía de exposición sin identificar | `prisma@6.19.3` instala `@prisma/config@6.19.3`, que fija `effect@3.21.0`. El lockfile también lo resuelve como par opcional de `@hookform/resolvers@5.5.7`. Los formularios importan el adaptador de Zod y los 32 archivos de trazado del build web excluyen el paquete Effect. La API usa `class-validator` y validación propia de bloques. Prisma usa Effect en su CLI de configuración. La revisión de esos puntos de entrada no identificó un flujo de datos no confiables hacia `Schema.TemplateLiteral`, condición del aviso. `6.19.3` es la última versión estable de Prisma 6 y el arreglo de Effect empieza en `3.22.1`. Se conservan las versiones declaradas. [CVE-2026-121707](https://github.com/advisories/GHSA-7589-6fvf-x4pw) · [Seguimiento en Prisma](https://github.com/prisma/orm/issues/31125) |
+| Media | Los límites de la API operan por instancia y parte de las cuotas se mide por IP. El proxy y la cuota pública de Openverse pueden agrupar a varios docentes. Verificar `429`, latencia y errores de almacenamiento con la topología real antes de abrir tráfico. |
+| Media | El frontend en Netlify sirve `/api/backend` y su adaptador de Next ejecuta las rutas en Functions. El límite documentado para solicitudes almacenadas en búfer es de 6 MB y de aproximadamente 4,5 MB para cargas binarias. La API acepta 10 MiB de JSON y hasta 20 MiB por material en ese flujo. Falta probar en preproducción solicitudes representativas y confirmar el tamaño que quedará soportado. [Next.js en Netlify](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/) · [Límites de Netlify Functions](https://docs.netlify.com/build/functions/configuration/) |
+| Baja | Las imágenes externas de casos y las miniaturas de Openverse dependen de terceros. Los PDF escaneados y las tablas, fórmulas e imágenes complejas pueden requerir corrección manual. El archivo original sigue disponible. |
+
+## Pruebas
+
+- Compilaciones de API y frontend con Node.js `24.24.0` completadas.
+- Jest completó 65 pruebas en 18 suites. La auditoría de dependencias de producción dejó un aviso alto, correspondiente a `effect`.
+- La regresión de imágenes pasó con Openverse y R2 simulados. Cubrió catálogo, carga propia, búsqueda e importación firmada, propiedad, visibilidad pública, persistencia y reemplazo del crédito.
+- La regresión del lector pasó en Chromium y WebKit sobre el frontend compilado. Verificó el visor PDF de dos páginas, la conversión, el glosario con ratón, teclado y toque emulado, la representación literal de cadenas con etiquetas HTML, la retroalimentación, los casos, los recursos, la autorización y la reasignación de lecturas.
+- Pasaron las regresiones de materiales existentes, incluidas clasificación, cuotas y recuperación de cargas, y la extracción repetida de PDF con recuperación tras un documento inválido.
+- La regresión curricular pasó con cinco unidades, 50 temas y dos subtemas, con reintentos concurrentes y reversión de una escritura fallida. La prueba ahora usa los mismos tiempos de espera que la API para las transacciones concurrentes.
+
+## Migración y entorno
+
+`20261213000000_topic_learning_content` añade `TopicLearningContent` con una fila opcional por tema. La migración deja los hipertextos existentes y sus materiales en las tablas anteriores y carece de relleno de datos. El borrado de un tema elimina su lectura asociada mediante la relación ya prevista en el esquema.
+
+En PostgreSQL 17 local apliqué las 13 migraciones anteriores, cargué un hipertexto publicado con su PDF y apliqué la migración pendiente. Las huellas de las 17 tablas anteriores coincidieron y Prisma informó que el esquema resultante coincide con el modelo. La comprobación directa de Neon se hizo en una transacción de solo lectura. Confirmó las 13 migraciones aplicadas y sus sumas de comprobación, con `20261213000000_topic_learning_content` como única pendiente y cero migraciones fallidas.
+
+Las funcionalidades auditadas conservan las variables de entorno existentes. Usar Node.js 24 en compilación y ejecución. En la API, verificar `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL` en HTTPS, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `SMTP_URL` y `MAIL_FROM`. En el frontend, verificar `API_INTERNAL_URL` y `FRONTEND_URL`. Openverse usa la cuota pública con el secreto de sesión existente para firmar selecciones. Mantener el mismo `JWT_SECRET` en las instancias durante el cambio. Las variables opcionales `ATLAS_LEARNING_TEST_DB` y `ATLAS_LEARNING_TEST_WEB_PORT` solo configuran la regresión local.
+
+## Verificación previa a la publicación
+
+- El despliegue publicado de Netlify corresponde a `798b6f7d78c0980221187a9e08b9ff1a9cd1df1e`, del 13 de noviembre de 2026. Es también el último SHA con un despliegue exitoso de Railway registrado en GitHub para el entorno `production`. La API respondió a través del proxy con el `401` JSON esperado para una consulta anónima de sesión. Queda por comparar ese SHA con el contenedor activo en Railway. [Commit de referencia](https://github.com/aura-pixel/aura-atlas-/commit/798b6f7d78c0980221187a9e08b9ff1a9cd1df1e)
+- `HeadBucket` y `ListObjectsV2` devolvieron `200` con las credenciales configuradas en el entorno local, y el bucket contiene objetos. Queda por confirmar que el servicio desplegado usa el mismo bucket, que su acceso público está deshabilitado y que existe una copia recuperable de los objetos y créditos. [Compatibilidad S3 de R2](https://developers.cloudflare.com/r2/api/s3/api/)
+- Las comprobaciones públicas y del almacenamiento fueron de solo lectura. El panel autenticado queda pendiente para validar Node.js 24, alcance de variables y secretos, comandos de compilación y arranque, y ausencia de una migración automática al desplegar. Confirmar también la ventana de recuperación de Neon y la retención de los despliegues anteriores. [Configuración de Railway](https://docs.railway.com/config-as-code/reference) · [Retención de Railway](https://docs.railway.com/pricing/plans)
+- La preparación del commit excluye los resultados generados de auditoría, archivos de entorno, temporales, datos locales y respaldos. Los scripts de regresión se incluyen como código fuente.
+
+## Despliegue y recuperación
+
+1. Preparar artefactos limpios de API y frontend del mismo commit, con el lockfile y Node.js 24. Registrar el SHA y el identificador de los despliegues a recuperar en Railway y Netlify. Confirmar la ventana de restauración de Neon y registrar un punto anterior al cambio. Verificar un respaldo de PostgreSQL restaurable en una rama separada y una copia privada de R2 que incluya los archivos `*.attribution.json`. Ensayar con esa copia y confirmar HTTPS, entrega de correo y límites del proxy. [Restauración en Neon](https://neon.com/docs/postgres/backup-restore/branch-restore)
+2. En la ventana autorizada, comprobar el estado con `pnpm --filter api exec prisma migrate status` y ejecutar una vez `pnpm --filter api exec prisma migrate deploy` con la conexión de migración aprobada. El resultado esperado es únicamente la nueva tabla. Si aparecen historial divergente o migraciones inesperadas, detener la publicación e investigar. [Guía de Prisma Migrate](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/development-and-production)
+3. Publicar la API y después el frontend correspondiente. Comprobar sesión docente, hipertexto anterior publicado, guardado y lectura, PDF original, glosario, y búsqueda e importación con crédito. Observar tasas de `429` y `5xx`, latencia y errores de R2.
+4. Ante errores, volver al despliegue anterior retenido mediante **Rollback** en Railway y **Publish Deploy** en Netlify. Conservar la tabla y los objetos de R2. Si ya se publicaron lecturas o imágenes con licencia, volver a una versión compatible o retirar temporalmente los hipertextos afectados hasta recuperar la lectura y sus créditos. Ante una migración fallida, revisar `prisma migrate status`, `_prisma_migrations.logs` y el estado real de la tabla. Cuando se haya comprobado que la migración fallida quedó revertida, conciliar el historial con `prisma migrate resolve --rolled-back 20261213000000_topic_learning_content` antes de reintentar. Reservar la restauración de datos para pérdida o corrupción confirmada y validar primero en una rama aislada. [Rollback en Railway](https://docs.railway.com/deployments/deployment-actions) · [Rollback en Netlify](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/) · [Recuperación de migraciones en Prisma](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/patching-and-hotfixing)

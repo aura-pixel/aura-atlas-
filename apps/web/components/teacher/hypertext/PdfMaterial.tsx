@@ -61,7 +61,6 @@ export function PdfMaterial({ url, name }: { url: string; name: string }) {
         standardFontDataUrl: `${assets}standard_fonts/`,
         wasmUrl: `${assets}wasm/`,
         iccUrl: `${assets}iccs/`,
-        isEvalSupported: false,
       });
       const document = await loading.promise;
       if (!disposed) setPdf(document);

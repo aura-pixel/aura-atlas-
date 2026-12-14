@@ -32,6 +32,7 @@ export type AcademicStructure = {
 };
 
 export type ContentTopic = {
+  learningContent?: { topicId: string } | null;
   id: string;
   number: string;
   title: string;

@@ -23,10 +23,11 @@ import {
 } from "lucide-react";
 import { Butterfly } from "@/components/landing/learning-garden";
 import { API_URL, assetUrl } from "@/lib/config";
-import { patch, postForm } from "@/lib/api";
+import { get, patch, post, postForm } from "@/lib/api";
 import { getSubjectTextColor } from "@/lib/subject-colors";
 import { UnitImageEditorContext } from "./unit-image-editor-context";
 import type { AtlasHypertext, AtlasUnit } from "./atlas-types";
+import type { OnlineImageResult } from "./ImageCredit";
 import { LearningJourney } from "./LearningJourney";
 import styles from "./learning-atlas.module.css";
 const loading = () => (
@@ -42,30 +43,60 @@ export type HypertextRendererProps = {
   hypertext: AtlasHypertext;
   mode?: "editor" | "public";
   scrollContainerId?: string;
+  publicSlug?: string;
+  initialMaterialId?: string;
 };
 type View =
   | { type: "landing" }
   | { type: "unit"; unitId: string }
   | { type: "topic"; unitId: string; topicId: string }
+  | { type: "block"; unitId: string; topicId: string; blockId: string }
   | { type: "material"; unitId: string; topicId: string; materialId: string };
-function imageSource(unit: AtlasUnit) {
-  if (!unit.imageUrl) return null;
-  return unit.imageUrl.startsWith("users/")
-    ? `${API_URL}/hypertexts/unit-images/${unit.id}?v=${encodeURIComponent(unit.updatedAt ?? "1")}`
-    : assetUrl(unit.imageUrl);
+function imageSource(unit: Pick<AtlasUnit, "id" | "imageUrl" | "updatedAt">) {
+  const path = `/hypertexts/unit-images/${unit.id}`;
+  const version = `?v=${encodeURIComponent(unit.updatedAt ?? "1")}`;
+  const key = unit.imageUrl;
+  return {
+    imageUrl: key
+      ? key.startsWith("users/")
+        ? `${API_URL}${path}${version}`
+        : assetUrl(key)
+      : null,
+    imageAttributionPath:
+      key && /^users\/.*\/openverse-[a-f0-9-]+\.webp$/i.test(key)
+        ? `${path}/attribution${version}`
+        : null,
+  };
 }
 export function HypertextRenderer({
   hypertext,
   mode = "editor",
   scrollContainerId,
+  publicSlug,
+  initialMaterialId,
 }: HypertextRendererProps) {
   const root = useRef<HTMLDivElement>(null),
     menu = useRef<HTMLDivElement>(null),
     menuButton = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<View>({ type: "landing" });
+  const [view, setView] = useState<View>(() => {
+    if (initialMaterialId) {
+      for (const unit of hypertext.units) {
+        const topic = unit.topics.find((item) =>
+          item.materials.some((material) => material.id === initialMaterialId),
+        );
+        if (topic) return { type: "topic", unitId: unit.id, topicId: topic.id };
+      }
+    }
+    return { type: "landing" };
+  });
   const [menuOpen, setMenuOpen] = useState(false);
-  const [images, setImages] = useState<Record<string, string | null>>({});
+  const [images, setImages] = useState<
+    Record<string, ReturnType<typeof imageSource>>
+  >({});
   const [draftImages, setDraftImages] = useState<Record<string, string | null>>(
+    {},
+  );
+  const [authoredTopics, setAuthoredTopics] = useState<Record<string, boolean>>(
     {},
   );
   const openImage = useContext(UnitImageEditorContext);
@@ -78,19 +109,43 @@ export function HypertextRenderer({
   const units = useMemo(
     () =>
       hypertext.units
-        .filter(
-          (unit) => unit.topics.some((topic) => topic.materials.length > 0),
+        .filter((unit) =>
+          unit.topics.some(
+            (topic) =>
+              mode === "editor" ||
+              topic.materials.length > 0 ||
+              topic.learningContent,
+          ),
         )
-        .map((unit) => ({
-          ...unit,
-          imageUrl: Object.prototype.hasOwnProperty.call(draftImages, unit.id)
-            ? draftImages[unit.id]
-            : Object.prototype.hasOwnProperty.call(images, unit.id)
-              ? images[unit.id]
-              : imageSource(unit),
-          topics: unit.topics.filter((topic) => topic.materials.length > 0),
-        })),
-    [hypertext.units, images, draftImages],
+        .map((unit) => {
+          const saved = images[unit.id] ?? imageSource(unit);
+          const draft = draftImages[unit.id];
+          return {
+            ...unit,
+            ...saved,
+            ...(draft !== undefined && draft !== saved.imageUrl
+              ? { imageUrl: draft, imageAttributionPath: null }
+              : {}),
+            topics: unit.topics
+              .filter(
+                (topic) =>
+                  mode === "editor" ||
+                  topic.materials.length > 0 ||
+                  topic.learningContent,
+              )
+              .map((topic) =>
+                authoredTopics[topic.id] === undefined
+                  ? topic
+                  : {
+                      ...topic,
+                      learningContent: authoredTopics[topic.id]
+                        ? { topicId: topic.id }
+                        : null,
+                    },
+              ),
+          };
+        }),
+    [hypertext.units, images, draftImages, mode, authoredTopics],
   );
   const currentUnit =
     "unitId" in view
@@ -131,6 +186,7 @@ export function HypertextRenderer({
               unidad: next.unitId,
               ...("topicId" in next ? { tema: next.topicId } : {}),
               ...("materialId" in next ? { recurso: next.materialId } : {}),
+              ...("blockId" in next ? { bloque: next.blockId } : {}),
             }).toString();
       window.history.pushState(
         {},
@@ -161,6 +217,7 @@ export function HypertextRenderer({
       const material = topic?.materials.find(
         (m) => m.id === params.get("recurso"),
       );
+      const blockId = params.get("bloque");
       setView(
         material && topic && unit
           ? {
@@ -169,11 +226,13 @@ export function HypertextRenderer({
               topicId: topic.id,
               materialId: material.id,
             }
-          : topic && unit
-            ? { type: "topic", unitId: unit.id, topicId: topic.id }
-            : unit
-              ? { type: "unit", unitId: unit.id }
-              : { type: "landing" },
+          : blockId && topic && unit
+            ? { type: "block", unitId: unit.id, topicId: topic.id, blockId }
+            : topic && unit
+              ? { type: "topic", unitId: unit.id, topicId: topic.id }
+              : unit
+                ? { type: "unit", unitId: unit.id }
+                : { type: "landing" },
       );
       setMenuOpen(false);
       requestAnimationFrame(() => {
@@ -233,6 +292,7 @@ export function HypertextRenderer({
     options[next].focus();
   }
   function editImage(unit: AtlasUnit) {
+    const path = `/hypertexts/${hypertext.id}/units/${unit.id}/image`;
     openImage?.({
       unitId: unit.id,
       title: `Unidad ${unit.number} · ${unit.title}`,
@@ -246,18 +306,26 @@ export function HypertextRenderer({
         });
       },
       apply: async (imageUrl) => {
-        await patch(`/hypertexts/${hypertext.id}/units/${unit.id}/image`, {
+        const saved = await patch<AtlasUnit>(path, {
           imageUrl,
         });
-        setImages((current) => ({ ...current, [unit.id]: imageUrl }));
+        setImages((current) => ({ ...current, [unit.id]: imageSource(saved) }));
       },
       upload: async (file) => {
         const body = new FormData();
         body.append("image", file);
-        const saved = await postForm<AtlasUnit>(
-          `/hypertexts/${hypertext.id}/units/${unit.id}/image`,
-          body,
-        );
+        const saved = await postForm<AtlasUnit>(path, body);
+        setImages((current) => ({ ...current, [unit.id]: imageSource(saved) }));
+      },
+      searchOnline: (query) =>
+        get<OnlineImageResult[]>(
+          `${path}/openverse?q=${encodeURIComponent(query)}`,
+        ),
+      importOnline: async (selection, alt) => {
+        const saved = await post<AtlasUnit>(`${path}/openverse`, {
+          selection,
+          alt,
+        });
         setImages((current) => ({ ...current, [unit.id]: imageSource(saved) }));
       },
     });
@@ -497,8 +565,36 @@ export function HypertextRenderer({
           unit={currentUnit}
           topic={currentTopic}
           material={currentMaterial}
+          blockId={"blockId" in view ? view.blockId : undefined}
+          hypertextId={hypertext.id}
+          publicSlug={publicSlug ?? hypertext.slug ?? undefined}
+          editable={mode === "editor"}
+          onContentChange={(topicId, hasContent) =>
+            setAuthoredTopics((current) => ({
+              ...current,
+              [topicId]: hasContent,
+            }))
+          }
           theme={hypertext.theme}
           onBack={() => go({ type: "landing" }, "recorrido")}
+          onPreviousUnit={
+            currentUnit === units[0]
+              ? undefined
+              : () =>
+                  go({
+                    type: "unit",
+                    unitId: units[units.indexOf(currentUnit) - 1].id,
+                  })
+          }
+          onNextUnit={
+            currentUnit === units[units.length - 1]
+              ? undefined
+              : () =>
+                  go({
+                    type: "unit",
+                    unitId: units[units.indexOf(currentUnit) + 1].id,
+                  })
+          }
           onTopic={(topic) =>
             go(
               { type: "topic", unitId: currentUnit.id, topicId: topic.id },
@@ -513,6 +609,18 @@ export function HypertextRenderer({
                 unitId: currentUnit.id,
                 topicId: topic.id,
                 materialId: material.id,
+              },
+              undefined,
+              false,
+            )
+          }
+          onBlock={(topic, blockId) =>
+            go(
+              {
+                type: "block",
+                unitId: currentUnit.id,
+                topicId: topic.id,
+                blockId,
               },
               undefined,
               false,

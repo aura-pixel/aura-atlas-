@@ -1,8 +1,18 @@
 import type { Actor } from './access';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger, UnauthorizedException, ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { ThrottlerStorage } from '@nestjs/throttler';
 import helmet from 'helmet';
 import type { Request, Response, NextFunction } from 'express';
+import { json } from 'express';
+import { JwtStrategy, sessionToken } from '../auth/strategies/jwt.strategy';
+
+const learningJsonErrors = new Map([
+  [400, 'El contenido JSON de la lectura no es válido.'],
+  [413, 'El contenido de la lectura supera el límite de 10 MB.'],
+  [415, 'La codificación de la lectura no es compatible.'],
+]);
 
 export function configureSecurity(app: NestExpressApplication) {
   const frontendOrigin = new URL(
@@ -72,6 +82,75 @@ export function configureSecurity(app: NestExpressApplication) {
       validationError: { target: false, value: false },
     }),
   );
+  const learningJson = json({ limit: '10mb', inflate: false });
+  const activeLearningBodies = new Set<string>();
+  app.use(async (req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.method !== 'PATCH' ||
+      !/^\/hypertexts\/[^/]+\/topics\/[^/]+\/content\/?$/i.test(req.path)
+    ) {
+      return next();
+    }
+
+    const token = sessionToken(req);
+    const payload = token && await app.get(JwtService)
+      .verifyAsync<{ sub?: unknown; jti?: unknown }>(token, {
+        algorithms: ['HS256'],
+      })
+      .catch(() => null);
+    if (!payload) throw new UnauthorizedException();
+    const { id } = await app.get(JwtStrategy).validate(payload);
+    if (res.destroyed) return;
+    if (!req.is('application/json')) {
+      res.status(415).json({ message: 'Se requiere contenido JSON.' });
+      return;
+    }
+    const budget = await app.get<ThrottlerStorage>(ThrottlerStorage).increment(
+      `learning-body:${id}`,
+      60_000,
+      30,
+      0,
+      'learning-body',
+    );
+    if (res.destroyed) return;
+    if (budget.isBlocked) {
+      res.setHeader('Retry-After', String(budget.timeToBlockExpire));
+      res.status(429).json({
+        message: 'Se alcanzó el límite de guardados. Intenta de nuevo.',
+      });
+      return;
+    }
+    if (activeLearningBodies.size >= 4 || activeLearningBodies.has(id)) {
+      res.setHeader('Retry-After', '2');
+      res.status(429).json({
+        message: 'Hay lecturas guardándose. Intenta de nuevo.',
+      });
+      return;
+    }
+
+    activeLearningBodies.add(id);
+    const timer = setTimeout(() => req.destroy(), 20_000);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(timer);
+      res.off('close', release);
+      activeLearningBodies.delete(id);
+    };
+    res.once('close', release);
+    learningJson(req, res, (error?: unknown) => {
+      release();
+      if (res.destroyed) return;
+      const status = (error as { status?: number } | undefined)?.status;
+      const message = status && learningJsonErrors.get(status);
+      if (status && message) {
+        res.status(status).json({ message });
+        return;
+      }
+      next(error);
+    });
+  });
   app.enableCors({
     origin: frontendOrigin,
     credentials: true,

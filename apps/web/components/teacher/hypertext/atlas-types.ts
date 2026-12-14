@@ -12,6 +12,7 @@ export type AtlasTopic = {
   title: string;
   subtopics?: { id: string; number: string; title: string }[];
   materials: AtlasMaterial[];
+  learningContent?: { topicId: string } | null;
 };
 export type AtlasUnit = {
   id: string;
@@ -19,11 +20,13 @@ export type AtlasUnit = {
   title: string;
   objective?: string | null;
   imageUrl?: string | null;
+  imageAttributionPath?: string | null;
   updatedAt?: string;
   topics: AtlasTopic[];
 };
 export type AtlasHypertext = {
   id: string;
+  slug?: string | null;
   title: string;
   description?: string | null;
   coverImageUrl?: string | null;

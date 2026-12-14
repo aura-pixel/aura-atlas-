@@ -342,6 +342,7 @@ export class SubjectsService {
                 topics: {
                   include: {
                     materials: true,
+                    learningContent: { select: { topicId: true } },
                   },
                 },
               },

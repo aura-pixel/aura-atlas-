@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Check, ImageIcon, LoaderCircle, Search, Upload } from "lucide-react";
 import { COVER_OPTIONS, ILLUSTRATED_COVERS } from "./editor-options";
 import type { UnitImageRequest } from "./unit-image-editor-context";
+import { ImageCredit, type OnlineImageResult } from "./ImageCredit";
+import { OpenverseImageSearch } from "./OpenverseImageSearch";
 import styles from "./unit-image-picker.module.css";
 export function UnitImagePicker({
   request,
@@ -16,12 +18,14 @@ export function UnitImagePicker({
   onBusyChange: (busy: boolean) => void;
   registerSave: (save: (() => Promise<boolean>) | null) => void;
 }) {
-  const [tab, setTab] = useState<"library" | "upload">("library");
+  const [tab, setTab] = useState<"library" | "upload" | "online">("library");
   const [selected, setSelected] = useState(request.imageUrl);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [online, setOnline] = useState<OnlineImageResult | null>(null);
+  const [alt, setAlt] = useState("");
   useEffect(() => {
     if (!file) {
       setPreview(null);
@@ -31,7 +35,7 @@ export function UnitImagePicker({
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
-  const candidate = file ? preview : selected;
+  const candidate = online?.thumbnail ?? (file ? preview : selected);
   useEffect(() => {
     if (file && !preview) return;
     request.preview(candidate);
@@ -48,6 +52,7 @@ export function UnitImagePicker({
     onBusyChange(true);
     try {
       if (remove) await request.apply(null);
+      else if (online) await request.importOnline(online.selection, alt);
       else if (file) await request.upload(file);
       else if (selected !== request.imageUrl) await request.apply(selected);
       if (close) onClose();
@@ -76,12 +81,36 @@ export function UnitImagePicker({
         aria-label="Vista previa de la imagen seleccionada"
       >
         {candidate ? (
-          <img src={candidate} alt="Imagen seleccionada para la unidad" />
+          <img
+            src={candidate}
+            alt={
+              online
+                ? alt || online.credit.title
+                : "Imagen seleccionada para la unidad"
+            }
+            referrerPolicy={online ? "no-referrer" : undefined}
+          />
         ) : (
           <ImageIcon size={28} />
         )}
         <small>Vista previa · Sin guardar</small>
       </div>
+      {online && (
+        <>
+          <div className={styles.credit}>
+            <ImageCredit credit={online.credit} />
+          </div>
+          <label className={styles.alt}>
+            Texto alternativo
+            <input
+              value={alt}
+              maxLength={250}
+              disabled={busy}
+              onChange={(event) => setAlt(event.target.value)}
+            />
+          </label>
+        </>
+      )}
       <div className={styles.tabs}>
         <button
           type="button"
@@ -98,6 +127,14 @@ export function UnitImagePicker({
           onClick={() => setTab("upload")}
         >
           <Upload size={13} /> Subir
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          aria-pressed={tab === "online"}
+          onClick={() => setTab("online")}
+        >
+          <Search size={13} /> Buscar en línea
         </button>
       </div>
       {error && (
@@ -116,17 +153,18 @@ export function UnitImagePicker({
                   type="button"
                   disabled={busy}
                   aria-label={`Imagen ${image.name}`}
-                  aria-pressed={selected === path && !file}
+                  aria-pressed={selected === path && !file && !online}
                   key={path}
                   onClick={() => {
                     setSelected(path);
                     setFile(null);
+                    setOnline(null);
                     setError("");
                   }}
                 >
                   <Image src={path} width={140} height={95} alt="" />
                   <span>{image.name}</span>
-                  {selected === path && !file && <Check size={12} />}
+                  {selected === path && !file && !online && <Check size={12} />}
                 </button>
               );
             })}
@@ -139,10 +177,11 @@ export function UnitImagePicker({
                 disabled={busy}
                 key={path}
                 aria-label={`Imagen ilustrada ${index + 1}`}
-                aria-pressed={selected === path && !file}
+                aria-pressed={selected === path && !file && !online}
                 onClick={() => {
                   setSelected(path);
                   setFile(null);
+                  setOnline(null);
                   setError("");
                 }}
               >
@@ -158,7 +197,7 @@ export function UnitImagePicker({
             ))}
           </div>
         </>
-      ) : (
+      ) : tab === "upload" ? (
         <label className={styles.upload}>
           {preview ? (
             <img src={preview} alt="Vista previa de la imagen" />
@@ -189,16 +228,24 @@ export function UnitImagePicker({
                 event.target.value = "";
                 return;
               }
+              setOnline(null);
               setFile(chosen);
             }}
           />
         </label>
-      )}
-      <div className={styles.pending}>
-        <Search size={14} />
-        <span>
-          Búsqueda en línea<small>Próximamente</small>
-        </span>
+      ) : null}
+      <div hidden={tab !== "online"}>
+        <OpenverseImageSearch
+          search={request.searchOnline}
+          selected={online}
+          disabled={busy}
+          onSelect={(result) => {
+            setOnline(result);
+            setAlt(result.credit.title.slice(0, 250));
+            setFile(null);
+            setError("");
+          }}
+        />
       </div>
       <div className={styles.actions}>
         <button
@@ -211,7 +258,7 @@ export function UnitImagePicker({
         <button
           type="button"
           className={styles.save}
-          disabled={busy || (!file && selected === request.imageUrl)}
+          disabled={busy || (!file && !online && selected === request.imageUrl)}
           onClick={() => void apply()}
         >
           {busy ? (

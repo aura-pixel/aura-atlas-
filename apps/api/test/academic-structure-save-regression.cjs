@@ -137,11 +137,12 @@ let user, university;
       (await db.topic.findUniqueOrThrow({ where: { id: topic.id } })).title,
       first.topics[0].title,
     );
-    // Both concurrent retries return success without creating duplicate rows.
+    // Concurrent retries use the same transaction limits as subject confirmation.
     await Promise.all(
       [1, 2].map(() =>
         db.$transaction((tx) => persistAcademicStructure(tx, hyper.id), {
-          timeout: 10000,
+          maxWait: 10_000,
+          timeout: 30_000,
         }),
       ),
     );

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   BookOpen,
@@ -481,7 +482,10 @@ export function ContentWizard({
   }
   const saved = rows.filter((r) => r.status === "SAVED");
   const pending = rows.filter((r) => r.status !== "SAVED");
-  const covered = new Set(saved.map((r) => r.topicNumber)).size;
+  const covered = new Set([
+    ...saved.map((row) => row.topicNumber),
+    ...topics.filter((item) => item.learningContent).map((item) => item.number),
+  ]).size;
   const selectedReady =
     selected.length > 0 &&
     selected.every((k) => saved.some((r) => r.kind === k));
@@ -861,6 +865,11 @@ export function ContentWizard({
                             )}
                         </div>
                         <div className={styles.rowActions}>
+                          {assigned && !busy && storageKey && row.materialId && row.mimeType === "application/pdf" && (
+                            <Link href={`/teacher/hypertexts/${storageKey}?documento=${encodeURIComponent(row.materialId)}`}>
+                              Editar lectura
+                            </Link>
+                          )}
                           {assigned && (
                             <button
                               type="button"

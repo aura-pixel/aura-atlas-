@@ -277,6 +277,9 @@ export function LearningJourney({
                       <span className={map.text}>
                         <small>Unidad {unit.number}</small>
                         <strong>{unit.title}</strong>
+                        {unit.imageAttributionPath && (
+                          <small>Créditos en la unidad</small>
+                        )}
                       </span>
                       <ArrowUpRight
                         size={14}

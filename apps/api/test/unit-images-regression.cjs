@@ -1,9 +1,24 @@
 // Build first. Uses only the isolated local database and in-memory storage.
-process.env.DATABASE_URL =
+const testDatabase =
+  process.env.ATLAS_UNIT_IMAGES_TEST_DB ||
   'postgresql://postgres:postgres@localhost:5433/aura_security_regression?schema=public';
+const database = new URL(testDatabase);
+if (
+  database.protocol !== 'postgresql:' ||
+  !['127.0.0.1', 'localhost'].includes(database.hostname) ||
+  !['/aura_security_regression', '/atlas_openverse_local'].includes(
+    database.pathname,
+  )
+)
+  throw new Error('Use a dedicated local unit-images database.');
+process.env.DATABASE_URL = testDatabase;
 process.env.JWT_SECRET = 'isolated-unit-images-regression-secret';
 process.env.FRONTEND_URL = 'http://localhost:3001';
 process.env.NODE_ENV = 'test';
+process.env.R2_ACCOUNT_ID = 'isolated-local';
+process.env.R2_ACCESS_KEY_ID = 'isolated-local';
+process.env.R2_SECRET_ACCESS_KEY = 'isolated-local';
+process.env.R2_BUCKET_NAME = 'isolated-local';
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
@@ -15,6 +30,9 @@ const { AppModule } = require('../dist/app.module');
 const { configureSecurity } = require('../dist/security/configure');
 const { PrismaService } = require('../dist/prisma/prisma.service');
 const { R2Service } = require('../dist/storage/r2.service');
+const {
+  RemoteUnitImageService,
+} = require('../dist/hypertext/remote-unit-image.service');
 
 (async () => {
   const app = await NestFactory.create(AppModule, { logger: ['error'] });
@@ -30,6 +48,7 @@ const { R2Service } = require('../dist/storage/r2.service');
   });
   const users = [],
     password = randomUUID();
+  const liveFetch = global.fetch;
   let university;
   try {
     const hash = await bcrypt.hash(password, 4);
@@ -100,6 +119,33 @@ const { R2Service } = require('../dist/storage/r2.service');
     const owner = await login(users[0]),
       other = await login(users[1]);
     const png = fs.readFileSync('../web/public/aura-atlas.png');
+    let searches = 0,
+      downloads = 0;
+    const remoteUrl = 'https://images.example.org/unit.png';
+    global.fetch = async (input, options) => {
+      if (new URL(input).origin !== 'https://api.openverse.org')
+        return liveFetch(input, options);
+      searches++;
+      return Response.json({
+        results: [
+          {
+            id: 'f9812900-83f8-49a6-9d86-f2185f64e142',
+            title: 'Bosque de ejemplo',
+            creator: 'Autor de prueba',
+            source: 'demo',
+            license: 'by',
+            license_url: 'https://creativecommons.org/licenses/by/4.0/',
+            foreign_landing_url: 'https://example.org/bosque',
+            url: remoteUrl,
+          },
+        ],
+      });
+    };
+    app.get(RemoteUnitImageService).download = async (imageUrl) => {
+      assert.equal(imageUrl, remoteUrl);
+      downloads++;
+      return png;
+    };
     async function upload(
       id,
       buffer = png,
@@ -173,7 +219,68 @@ const { R2Service } = require('../dist/storage/r2.service');
       },
     );
     assert.equal(forged.status, 400);
+    const online = `${base}/hypertexts/${hyper.id}/units/${unit.id}/image/openverse`;
+    const attribution = `${url}/attribution`;
+    assert.equal(
+      (await fetch(`${online}?q=bosque`, { headers: { Cookie: other } }))
+        .status,
+      404,
+    );
+    assert.equal(searches, 0);
+    const search = await fetch(`${online}?q=bosque`, {
+      headers: { Cookie: owner },
+    });
+    assert.equal(search.status, 200);
+    const [candidate] = await search.json();
+    assert.equal(candidate.credit.licenseLabel, 'CC BY 4.0');
+    const importImage = (body, cookie) =>
+      fetch(online, {
+        method: 'POST',
+        headers: {
+          Origin: process.env.FRONTEND_URL,
+          Cookie: cookie,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+    const body = {
+      selection: candidate.selection,
+      alt: 'Árboles vistos desde el sendero',
+    };
+    assert.equal((await importImage(body, other)).status, 404);
+    assert.equal(
+      (await importImage({ ...body, url: remoteUrl }, owner)).status,
+      400,
+    );
+    assert.equal(downloads, 0);
+    assert.equal((await importImage(body, owner)).status, 201);
+    assert.equal(searches, 1);
+    assert.equal(downloads, 1);
+    assert.equal(objects.size, 2);
+    assert.equal((await fetch(attribution)).status, 404);
+    const privateCredit = await fetch(attribution, {
+      headers: { Cookie: owner },
+    });
+    assert.equal(privateCredit.status, 200);
+    const savedCredit = await privateCredit.json();
+    assert.equal(savedCredit.alt, body.alt);
+    assert.equal(savedCredit.creator, 'Autor de prueba');
+    assert.equal(savedCredit.sourceUrl, 'https://example.org/bosque');
+    await db.hypertext.update({
+      where: { id: hyper.id },
+      data: { isPublished: true },
+    });
+    assert.equal((await fetch(attribution)).status, 200);
+    await db.hypertext.update({
+      where: { id: hyper.id },
+      data: { isPublished: false },
+    });
     assert.equal((await upload(unit.id)).status, 201);
+    assert.equal(objects.size, 1);
+    assert.equal(
+      (await fetch(attribution, { headers: { Cookie: owner } })).status,
+      404,
+    );
     assert.equal((await upload(hidden.id)).status, 201);
     await db.hypertext.update({
       where: { id: hyper.id },
@@ -194,9 +301,10 @@ const { R2Service } = require('../dist/storage/r2.service');
       200,
     );
     console.log(
-      'PASS: optimized WebP upload, size/content validation, ownership, private/public visibility, hidden units/institution approval, replacement cleanup and catalog selection',
+      'PASS: existing upload and catalog, signed Openverse selection, persistent attribution, owner/public visibility and image/credit replacement',
     );
   } finally {
+    global.fetch = liveFetch;
     if (university)
       await db.university.delete({ where: { id: university.id } });
     await db.user.deleteMany({
