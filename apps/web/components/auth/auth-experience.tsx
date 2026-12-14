@@ -44,8 +44,11 @@ export function AuthExperience() {
   const [feedback, setFeedback] = useState<{
     path: string;
     errors: FormErrors;
+    registrationAccepted?: boolean;
   }>({ path: pathname, errors: {} });
   const errors = feedback.path === pathname ? feedback.errors : {};
+  const registrationAccepted =
+    feedback.path === pathname && feedback.registrationAccepted;
 
   function switchMode(event: MouseEvent<HTMLAnchorElement>) {
     if (busy) {
@@ -91,13 +94,36 @@ export function AuthExperience() {
     setBusy(true);
     try {
       if (isRegister) {
-        await post("/auth/register", parsed.data);
-        localStorage.removeItem("auth");
+        try {
+          await post("/auth/register", parsed.data);
+        } catch {
+          setFeedback({
+            path: pathname,
+            errors: {
+              server: "No pudimos enviar la solicitud de registro. Inténtalo de nuevo.",
+            },
+          });
+          return;
+        }
       }
       const response = await post<{ user: { role: string } }>("/auth/login", {
         email: parsed.data.email,
         password: parsed.data.password,
+      }).catch((error: unknown) => {
+        setFeedback({
+          path: pathname,
+          registrationAccepted: isRegister,
+          errors: isRegister
+            ? {}
+            : {
+                server: error instanceof Error
+                  ? error.message
+                  : "No pudimos iniciar sesión. Inténtalo de nuevo.",
+              },
+        });
+        return null;
       });
+      if (!response) return;
       localStorage.removeItem("auth");
       client.clear();
       if (response.user.role === "SUPER_ADMIN") {
@@ -108,14 +134,11 @@ export function AuthExperience() {
       router.push(
         profile.careers.length > 0 ? "/teacher/dashboard" : "/welcome",
       );
-    } catch (error) {
+    } catch {
       setFeedback({
         path: pathname,
         errors: {
-          server:
-            error instanceof Error
-              ? error.message
-              : "No pudimos completar la solicitud. Inténtalo de nuevo.",
+          server: "La sesión se inició, pero no pudimos abrir tu perfil. Inténtalo de nuevo.",
         },
       });
     } finally {
@@ -287,7 +310,7 @@ export function AuthExperience() {
                 </h1>
                 <p>
                   {isRegister
-                    ? "Empieza hoy. Tendrás cinco días para verificar tu correo sin interrumpir tu trabajo."
+                    ? "Crea tu cuenta y empieza a trabajar. Verificar tu correo es opcional."
                     : "Entra a tu espacio y continúa donde lo dejaste."}
                 </p>
               </div>
@@ -400,10 +423,15 @@ export function AuthExperience() {
                 {errors.server && (
                   <div role="alert" className={styles.serverError}>
                     {errors.server}
-                    {errors.server.toLowerCase().includes("verifica") && (
-                      <Link href="/verify-email"> Verificar mi correo →</Link>
-                    )}
                   </div>
+                )}
+                {registrationAccepted && (
+                  <p role="status" className={styles.hint}>
+                    Recibimos tu solicitud de registro. Puedes {" "}
+                    <Link href="/login" onClick={switchMode}>
+                      inicia sesión
+                    </Link>. La verificación del correo es opcional.
+                  </p>
                 )}
                 <button
                   type="submit"

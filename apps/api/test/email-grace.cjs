@@ -17,8 +17,10 @@ const { randomUUID } = require('node:crypto');
   configureSecurity(app);
   const db = app.get(PrismaService);
   const mail = [];
-  app.get(EmailService).sendVerification = async (email, token) =>
+  app.get(EmailService).sendVerification = async (email, token) => {
     mail.push({ email, token });
+    throw new Error('SMTP unavailable in this fixture');
+  };
   await app.listen(0, '127.0.0.1');
   const base = await app.getUrl();
   const email = `grace-${randomUUID()}@audit.invalid`,
@@ -43,38 +45,44 @@ const { randomUUID } = require('node:crypto');
       password,
     });
     assert.equal(r.res.status, 201);
-    assert.equal(r.body.verificationGraceDays, 5);
+    assert.equal(r.body.verificationRequired, false);
+    const registration = r.body;
     const user = await db.user.findUniqueOrThrow({ where: { email } });
-    assert(
-      Math.abs(user.emailVerificationDeadline - user.createdAt - 5 * 86400000) <
-        5000,
-    );
-    console.log('PASS registration stores five-day deadline and issues link');
+    assert.equal(user.emailVerified, false);
+    assert.equal(mail[0].email, email);
+    console.log('PASS registration leaves email unverified and issues a verification link');
     r = await req('/auth/login', { email, password });
     assert.equal(r.res.status, 201);
     const cookie = r.res.headers.get('set-cookie').split(';')[0];
     assert.equal((await req('/auth/me', null, cookie)).res.status, 200);
     assert.equal((await req('/users/me', null, cookie)).res.status, 200);
-    console.log('PASS unverified login, session and profile during grace');
-    await req('/auth/login', { email, password });
-    assert.equal(
-      (
-        await db.user.findUniqueOrThrow({ where: { email } })
-      ).emailVerificationDeadline.getTime(),
-      user.emailVerificationDeadline.getTime(),
-    );
-    console.log('PASS login never extends deadline');
+    console.log('PASS unverified login, session and profile');
+    const otherPassword = 'Other-local-password-456!';
+    const duplicate = await req('/auth/register', {
+      name: 'Grace test', email: email.toUpperCase(), password: otherPassword,
+    });
+    assert.equal(duplicate.res.status, 201);
+    assert.deepEqual(duplicate.body, registration);
+    const wrongLogin = await req('/auth/login', { email, password: otherPassword });
+    assert.equal(wrongLogin.res.status, 401);
+    assert.equal(wrongLogin.res.headers.has('set-cookie'), false);
+    console.log('PASS duplicate registration stays generic and preserves the password');
     await db.user.update({
       where: { email },
-      data: { emailVerificationDeadline: new Date(0) },
+      data: {
+        createdAt: new Date(Date.now() - 30 * 86400000),
+        emailVerificationDeadline: new Date(0),
+      },
     });
-    assert.equal(
-      (await req('/auth/login', { email, password })).res.status,
-      403,
-    );
-    assert.equal((await req('/auth/me', null, cookie)).res.status, 401);
-    assert.equal((await req('/users/me', null, cookie)).res.status, 401);
-    console.log('PASS expired deadline blocks login and existing sessions');
+    const afterDeadline = await req('/auth/login', { email, password });
+    assert.equal(afterDeadline.res.status, 201);
+    assert.equal(afterDeadline.body.user.emailVerified, false);
+    assert.equal((await db.user.findUniqueOrThrow({ where: { email } })).emailVerified, false);
+    const existingSession = await req('/auth/me', null, cookie);
+    assert.equal(existingSession.res.status, 200);
+    assert.equal(existingSession.body.emailVerified, false);
+    assert.equal((await req('/users/me', null, cookie)).res.status, 200);
+    console.log('PASS former deadline does not affect new or existing sessions');
     r = await req('/auth/verify-email', { token: mail[0].token });
     assert.equal(r.res.status, 201);
     assert.equal(
@@ -85,10 +93,20 @@ const { randomUUID } = require('node:crypto');
       (await req('/auth/login', { email, password })).res.status,
       201,
     );
-    assert.equal((await req('/auth/me', null, cookie)).res.status, 200);
-    console.log(
-      'PASS verification restores access and token replay is rejected',
-    );
+    const verified = await req('/auth/me', null, cookie);
+    assert.equal(verified.res.status, 200);
+    assert.equal(verified.body.emailVerified, true);
+    console.log('PASS verification still works and token replay is rejected');
+    const logout = await req('/auth/logout', {}, cookie);
+    assert.equal(logout.res.status, 201);
+    assert.equal((await req('/auth/me', null, cookie)).res.status, 401);
+    const otherCookie = afterDeadline.res.headers.get('set-cookie').split(';')[0];
+    await db.session.updateMany({
+      where: { userId: user.id },
+      data: { expiresAt: new Date(0) },
+    });
+    assert.equal((await req('/auth/me', null, otherCookie)).res.status, 401);
+    console.log('PASS logout still revokes sessions and expired sessions remain blocked');
     const bad = await req('/auth/register', {
       name: 'Forged',
       email: `forged-${email}`,

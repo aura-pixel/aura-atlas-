@@ -5,7 +5,6 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ConfigService } from '@nestjs/config';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { hasEmailAccess } from '../email-verification-policy';
 export function cookieToken(
   req: Pick<Request, 'headers'> | undefined,
 ): string | null {
@@ -50,8 +49,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       session.userId !== payload.sub ||
       session.expiresAt <= new Date() ||
       session.passwordHash !==
-        createHash('sha256').update(session.user.password).digest('hex') ||
-      !hasEmailAccess(session.user)
+        createHash('sha256').update(session.user.password).digest('hex')
     )
       throw new UnauthorizedException();
     return {

@@ -50,23 +50,33 @@ describe('AuthService security', () => {
     expect(prisma.session.create).not.toHaveBeenCalled();
     expect(jwt.signAsync).not.toHaveBeenCalled();
   });
-  it('requires verification after the grace period even with the correct password', async () => {
+  it('logs in an unverified teacher after the former verification deadline', async () => {
+    const user = {
+      id: 'a',
+      role: 'TEACHER',
+      emailVerified: false,
+      emailVerificationDeadline: new Date(0),
+      password: await bcrypt.hash('correct-password', 4),
+    };
     const prisma = {
       user: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'a',
-          role: 'TEACHER',
-          emailVerified: false,
-          emailVerificationDeadline: new Date(0),
-          password: await bcrypt.hash('correct-password', 4),
-        }),
+        findUnique: jest.fn().mockResolvedValue(user),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(user),
+        update: jest.fn(),
       },
-      session: { create: jest.fn() },
+      session: {
+        deleteMany: jest.fn(),
+        create: jest.fn().mockResolvedValue({ id: 'teacher-session' }),
+      },
     };
-    const service = new AuthService(prisma as any, {} as any, {} as any);
+    const jwt = { signAsync: jest.fn().mockResolvedValue('teacher-token') };
+    const service = new AuthService(prisma as any, jwt as any, {} as any);
     await expect(
       service.login({ email: 'a@example.com', password: 'correct-password' }),
-    ).rejects.toThrow('Verifica tu correo');
-    expect(prisma.session.create).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({
+      token: 'teacher-token',
+      user: { emailVerified: false },
+    });
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 });

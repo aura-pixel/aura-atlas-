@@ -1,5 +1,4 @@
 import {
-  ForbiddenException,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -12,7 +11,6 @@ import { privateUser } from '../security/access';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { EmailService } from './email.service';
-import { hasEmailAccess } from './email-verification-policy';
 @Injectable()
 export class AuthService {
   constructor(
@@ -24,8 +22,7 @@ export class AuthService {
     const result = {
       message:
         'Si el correo puede registrarse, recibirás instrucciones de verificación.',
-      verificationRequired: true,
-      verificationGraceDays: 5,
+      verificationRequired: false,
     };
     const email = dto.email.trim().toLowerCase();
     const password = await bcrypt.hash(dto.password, 12);
@@ -82,7 +79,7 @@ export class AuthService {
         data: { emailVerified: true },
       });
     });
-    return { message: 'Correo verificado. Ya puedes iniciar sesión.' };
+    return { message: 'Correo verificado.' };
   }
   async login(dto: LoginDto) {
     const user = await this.prisma.user.findUnique({
@@ -94,10 +91,6 @@ export class AuthService {
     const valid = await bcrypt.compare(dto.password, hash);
     if (!user || !valid)
       throw new UnauthorizedException('Credenciales inválidas.');
-    if (!hasEmailAccess(user))
-      throw new ForbiddenException(
-        'Verifica tu correo para continuar. El plazo de cinco días ha terminado.',
-      );
     await this.prisma.session.deleteMany({
       where: { userId: user.id, expiresAt: { lt: new Date() } },
     });

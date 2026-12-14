@@ -6,7 +6,7 @@ import { get, post } from "@/lib/api";
 
 export default function VerifyEmail() {
   const [message, setMessage] = useState(
-    "Tienes cinco días desde el registro para verificar tu correo. Puedes seguir trabajando durante ese plazo. El enlace de verificación vence en una hora; si caduca, solicita uno nuevo.",
+    "Verificar tu correo es opcional. Puedes usar Aura Atlas mientras tanto. El enlace vence en una hora. Si caduca, solicita uno nuevo.",
   );
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
